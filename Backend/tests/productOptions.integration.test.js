@@ -151,6 +151,42 @@ test('opciones y galería: publicación, validación, reservas y compra con Post
         assert.ok(response.data.items.every(i => i.selected_color === 'Blanco' && i.selected_aroma === 'Lavanda'));
       }
     });
+    await t.test('publica presentaciones de insumos con precio y stock independientes hasta el pago', async () => {
+      const variantValues = {
+        name:'Cera QA',category:'Insumos',price:'',stock:'',colors:'[]',aromas:'[]',sandColors:'[]',
+        variants:JSON.stringify([{name:'1 kg',price:1200,stock:2},{name:'5 kg',price:4000,stock:1},{name:'10 kg',price:8000,stock:0}])
+      };
+      const created = await request('/api/admin/products',{form:form(variantValues,1),auth:true});
+      assert.equal(created.status,201,JSON.stringify(created.data));
+      const supply = created.data.product;
+      assert.equal(supply.price,1200);assert.equal(supply.stock,3);
+      assert.deepEqual(supply.variants.map(option=>[option.name,option.price,option.stock]),[['1 kg',1200,2],['5 kg',4000,1],['10 kg',8000,0]]);
+      const visible = await request('/api/products/'+supply.id);
+      assert.equal(visible.status,200);assert.deepEqual(visible.data.variants.map(option=>option.stock),[2,1,0]);
+      const quote = items => request('/api/checkout/quote',{body:{items}});
+      assert.equal((await quote([{id:supply.id,quantity:1}])).status,409);
+      assert.equal((await quote([{id:supply.id,quantity:1,variantName:'No existe'}])).status,409);
+      assert.equal((await quote([{id:supply.id,quantity:3,variantName:'1 kg'}])).status,409);
+      assert.equal((await quote([{id:supply.id,quantity:1,variantName:'10 kg'}])).status,409);
+      const line = {id:supply.id,quantity:1,variantName:'1 kg'};
+      const priced = await quote([line]);
+      assert.equal(priced.status,200);assert.equal(priced.data.items[0].price,1200);
+      const key = randomUUID();
+      const orderPayload = {...payload([line]),expectedTotal:4200};
+      const order = await request('/api/orders',{body:orderPayload,key});
+      assert.equal(order.status,201,JSON.stringify(order.data));
+      assert.equal((await quote([{...line,quantity:2}])).status,409);
+      assert.equal((await pool.query('SELECT reserved_stock FROM products WHERE id=$1',[supply.id])).rows[0].reserved_stock,1);
+      const start = await request('/api/orders/'+order.data.orderId+'/pay',{method:'POST',token:order.data.accessToken});
+      assert.equal(start.status,200,JSON.stringify(start.data));
+      assert.equal((await request('/api/payments/webpay/return',{body:{token_ws:start.data.token}})).status,303);
+      const saved = await request('/api/orders/'+order.data.orderId,{token:order.data.accessToken});
+      assert.equal(saved.data.items[0].selected_variant,'1 kg');
+      const inventory = (await pool.query('SELECT stock,reserved_stock,variants FROM products WHERE id=$1',[supply.id])).rows[0];
+      assert.equal(inventory.stock,2);assert.equal(inventory.reserved_stock,0);
+      assert.deepEqual(inventory.variants.map(option=>option.stock),[1,1,0]);
+    });
+
     await t.test('publica talleres con fechas válidas y exige elegir una vigente antes de reservar', async () => {
       const dates = [7,14].map(days => new Date(Date.now() + days * 86400000).toISOString().slice(0,10));
       const values = {name:'Taller QA',category:'Talleres',colors:'[]',aromas:'[]',workshopDates:JSON.stringify(dates)};

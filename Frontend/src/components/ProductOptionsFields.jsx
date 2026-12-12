@@ -3,7 +3,7 @@ export const optionsFromText = value => value.split('\n').map(option => option.t
 export default function ProductOptionsFields({ colors, aromas, sandColors, onChange, disabled }) {
   return <fieldset className="product-options-fields" disabled={disabled}>
     <legend>Opciones del producto</legend>
-    <p>Escribe una opción por línea, hasta 20. Deja el campo vacío cuando no corresponda. Todas las opciones comparten el precio y stock del producto.</p>
+    <p>Escribe una opción por línea, hasta 20. Deja el campo vacío cuando no corresponda. Los colores y aromas comparten el precio y stock del producto; las presentaciones de insumos se configuran aparte.</p>
     <label>Colores disponibles
       <textarea name="colors" value={colors} onChange={onChange} rows={3} maxLength={1220} placeholder={'Blanco\nBeige\nTerracota'} />
     </label>

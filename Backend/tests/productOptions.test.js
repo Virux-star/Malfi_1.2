@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { optionList, normalizeCartLines, quantityByProduct, selectedOptions, publicProduct, galleryOrder, orderItemDescription } from '../services/productOptions.js';
+import { optionList, variantList, normalizeCartLines, quantityByProduct, selectedOptions, publicProduct, galleryOrder, orderItemDescription } from '../services/productOptions.js';
 import { orderEmail } from '../services/commerceWorker.js';
 import { compactOrderEmail } from '../services/compactOrderEmail.js';
 
@@ -12,6 +12,19 @@ test('colores y aromas se normalizan, deduplican y limitan sin aceptar estructur
   assert.throws(() => optionList([{}]));
   assert.throws(() => optionList(['a\nb']));
   assert.throws(() => optionList('{"colors":[]}'));
+});
+
+test('las presentaciones validan nombres, precios, stock y selección individual', () => {
+  const variants = variantList('[{"name":" 1 kg ","price":"1500","stock":"2"},{"name":"5 kg","price":6000,"stock":0}]');
+  assert.deepEqual(variants, [{name:'1 kg',price:1500,stock:2},{name:'5 kg',price:6000,stock:0}]);
+  assert.throws(() => variantList([{name:'1 kg',price:1,stock:1},{name:' 1 KG ',price:2,stock:1}]));
+  assert.throws(() => variantList([{name:'1 kg',price:0,stock:1}]));
+  assert.throws(() => variantList([{name:'1 kg',price:1,stock:-1}]));
+  const product = {name:'Cera',category:'Insumos',variants};
+  assert.deepEqual(selectedOptions(product,{variantName:'1 KG'}),{variantName:'1 kg',color:'',aroma:''});
+  assert.throws(() => selectedOptions(product,{}));
+  assert.throws(() => selectedOptions({...product,category:'Velas de soja'},{variantName:'1 kg'}));
+  assert.deepEqual(normalizeCartLines([{id:1,quantity:1,variantName:'1 kg'}])[0].variantName,'1 kg');
 });
 
 test('un producto permite combinaciones distintas con stock general y bloquea duplicados o cantidades agregadas excesivas', () => {
@@ -49,14 +62,25 @@ test('la API pública conserva la imagen principal y nunca devuelve identificado
   assert.equal(JSON.stringify(visible).includes('internal-secret'),false);
 });
 
+test('la API pública calcula disponibilidad por presentación sin exponer reservas internas', () => {
+  const product={id:1,stock:5,reserved_stock:2,variant_reservations:{'1 kg':1},
+    variants:[{name:'1 kg',price:1000,stock:2},{name:'5 kg',price:4000,stock:3}]};
+  const visible=publicProduct(product);
+  assert.deepEqual(visible.variants.map(option=>option.stock),[1,3]);
+  assert.equal(visible.stock,3);
+  assert.equal(visible.variant_reservations,undefined);
+  assert.equal(publicProduct(product,true).variants[0].stock,2);
+});
+
 test('los correos del comprador y administración muestran las opciones guardadas y escapan HTML', () => {
-  const item={product_name:'Vela',selected_color:'<img src=x>',selected_aroma:'Vainilla',selected_sand_color:'Rosa',quantity:1,unit_price_clp:25000,line_total_clp:25000};
+  const item={product_name:'Insumo',selected_variant:'5 kg',selected_color:'<img src=x>',selected_aroma:'Vainilla',selected_sand_color:'Rosa',quantity:1,unit_price_clp:25000,line_total_clp:25000};
   const order={id:1,customer_name:'QA',customer_email:'qa@example.test',customer_phone:'+56900000000',checkout_key:'qa-key',
     payment_mode:'integration',subtotal_clp:25000,shipping_clp:3000,total_clp:28000,carrier:'Paket',delivery_days_min:1,delivery_days_max:3,
     shipping_address:'Dirección QA',shipping_comuna:'Las Condes',shipping_region:'Metropolitana de Santiago',
     business_snapshot:{legalName:'QA',rut:'11.111.111-1',legalAddress:'Dirección QA',email:'store@example.test'}};
   const config={origin:'https://qa.example.test',secret:'qa-order-secret'};
   assert.match(orderItemDescription(item),/Aroma: Vainilla/);
+  assert.match(orderItemDescription(item),/Presentación: 5 kg/);
   for(const kind of ['payment_confirmed','admin_new_order']) {
     const original=orderEmail(kind,order,[item],config);
     const email=compactOrderEmail(kind,order,[item],config,original.text);

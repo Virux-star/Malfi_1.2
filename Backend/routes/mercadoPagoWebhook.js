@@ -1,5 +1,6 @@
 
 import { WebhookSignatureValidator } from "mercadopago";
+import { fulfillReservedOrder } from "../services/inventory.js";
 
 // Aceptar importes enteros en CLP
 function parseCLP(value) {
@@ -195,78 +196,9 @@ export function registerMercadoPagoWebhook(app, pool) {
         );
       }
 
-      // 6. Obtener productos del pedido
-      const itemsResult = await client.query(
-        `SELECT product_id, quantity
-         FROM order_items
-         WHERE order_id = $1
-         ORDER BY product_id`,
-        [orderId]
-      );
-
-      const items = itemsResult.rows;
-
-      if (items.length === 0) {
-        throw new Error("El pedido no tiene productos");
-      }
-
-      const productIds = items.map(
-        (item) => item.product_id
-      );
-
-      // Bloquear filas de inventario
-      const stockResult = await client.query(
-        `SELECT id, stock, reserved_stock
-         FROM products
-         WHERE id = ANY($1::integer[])
-         ORDER BY id
-         FOR UPDATE`,
-        [productIds]
-      );
-
-      const productMap = new Map(
-        stockResult.rows.map((product) => [
-          product.id,
-          product
-        ])
-      );
-
-      // Solo convertir la reserva si el pedido sigue vigente
-      // y cada producto conserva las unidades reservadas.
-      const canFulfill =
-        order.status === "pending_payment" &&
+      const canFulfill = order.status === "pending_payment" &&
         order.inventory_reserved === true &&
-        items.every((item) => {
-          const product = productMap.get(item.product_id);
-
-          return (
-            product &&
-            product.reserved_stock >= item.quantity &&
-            product.stock >= item.quantity
-          );
-        });
-
-      // 7. Descontar stock UNA SOLA VEZ
-      if (canFulfill) {
-        for (const item of items) {
-          const updated = await client.query(
-            `UPDATE products
-             SET stock = stock - $1,
-                 reserved_stock = reserved_stock - $1
-             WHERE id = $2
-               AND reserved_stock >= $1
-               AND stock >= $1
-             RETURNING id`,
-            [item.quantity, item.product_id]
-          );
-
-          if (updated.rowCount !== 1) {
-            throw new Error(
-              "El inventario cambió durante la transacción"
-            );
-          }
-        }
-      }
+        await fulfillReservedOrder(client, orderId);
 
       // Si falta stock o el pedido fue cancelado,
       // registrar el pago pero bloquear su preparación

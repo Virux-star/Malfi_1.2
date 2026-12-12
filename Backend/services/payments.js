@@ -1,4 +1,5 @@
 import { providerAvailable } from '../config/paymentProviders.js';
+import { fulfillReservedOrder } from './inventory.js';
 import { createHash, createHmac, timingSafeEqual, randomBytes, randomUUID } from 'node:crypto';
 export const digest = text => createHash('sha256').update(text).digest('hex');
 export const orderToken = (key, config) => createHmac('sha256', config.secret).update(`malfi-order:${key}`).digest('hex');
@@ -35,13 +36,8 @@ export async function settlePayment(pool, attemptId, bank) {
     if (Number(order.total_clp)!==Number(a.amount_clp)) throw fail('El monto del pedido cambió.');
     if (a.state==='paid' && order.payment_status==='paid') { await client.query('COMMIT'); return 'paid'; }
     if (order.payment_status==='paid') throw fail('Autorización duplicada: revisión manual necesaria.');
-    const items=(await client.query('SELECT product_id, SUM(quantity)::int AS quantity FROM order_items WHERE order_id=$1 GROUP BY product_id ORDER BY product_id',[order.id])).rows;
-    const products=(await client.query('SELECT id, stock, reserved_stock FROM products WHERE id=ANY($1::int[]) ORDER BY id FOR UPDATE',[items.map(i=>i.product_id)])).rows;
-    const productMap=new Map(products.map(p=>[p.id,p]));
-    const fulfill=items.length>0 && order.status==='pending_payment' && order.payment_status==='pending' && order.inventory_reserved && !order.stock_deducted_at && items.every(i=>{
-      const p=productMap.get(i.product_id);return p && p.stock>=i.quantity && p.reserved_stock>=i.quantity;
-    });
-    if (fulfill) for (const i of items) await client.query('UPDATE products SET stock=stock-$1,reserved_stock=reserved_stock-$1 WHERE id=$2',[i.quantity,i.product_id]);
+    const fulfill=order.status==='pending_payment' && order.payment_status==='pending' && order.inventory_reserved && !order.stock_deducted_at
+      ? await fulfillReservedOrder(client, order.id) : false;
     await client.query(`UPDATE orders SET payment_status='paid', status=$2,
       inventory_reserved=CASE WHEN $3 THEN FALSE ELSE inventory_reserved END,
       stock_deducted_at=CASE WHEN $3 THEN now() ELSE stock_deducted_at END,paid_at=COALESCE(paid_at,now()) WHERE id=$1`,[order.id,fulfill?'pending_payment':'payment_review',fulfill]);

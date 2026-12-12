@@ -1,5 +1,6 @@
 import WorkshopDatesFields from './WorkshopDatesFields';
 import ProductOptionsFields, { optionsFromText } from './ProductOptionsFields';
+import ProductVariantsFields from './ProductVariantsFields';
 import ProductImagesInput, { appendProductPhotos } from './ProductImagesInput';
 
 import { useEffect, useRef, useState } from "react";
@@ -39,8 +40,10 @@ function AdminProductManager() {
     aromas: "",
     sandColors: "",
     workshopTimes: "",
-    workshopDates: []
+    workshopDates: [],
+    variants: []
   });
+  const [hasVariants, setHasVariants] = useState(false);
 
   // Obtener todos los productos, incluidos los ocultos
   async function loadProducts() {
@@ -94,8 +97,10 @@ function AdminProductManager() {
       sandColors: (product.sand_colors || []).join("\n"),
       aromas: (product.aromas || []).join("\n"),
       workshopTimes: (product.workshop_times || []).join("\n"),
-      workshopDates: product.workshop_dates || []
+      workshopDates: product.workshop_dates || [],
+      variants: product.variants || []
     });
+    setHasVariants(Boolean(product.variants?.length));
 
     setPhotos((product.images || (product.image_url ? [product.image_url] : [])).map(url => ({ url })));
     setMessage("");
@@ -116,6 +121,7 @@ function AdminProductManager() {
   function cancelEditing() {
     setEditingId(null);
     setPhotos([]);
+    setHasVariants(false);
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -136,6 +142,10 @@ function AdminProductManager() {
     event.preventDefault();
 
     if (editingId === null || saving) return;
+    if (form.category === "Insumos" && hasVariants && !form.variants.length) {
+      setError("Agrega al menos una presentación o desactiva esta opción.");
+      return;
+    }
 
     if (!photos.length) { setError("El producto debe tener al menos una fotografía."); return; }
 
@@ -146,6 +156,7 @@ function AdminProductManager() {
     formData.append("price", form.price);
     formData.append("category", form.category);
     formData.append("stock", form.stock);
+    formData.append("variants", JSON.stringify(form.category === "Insumos" && hasVariants ? form.variants : []));
 
     formData.append("colors", JSON.stringify(optionsFromText(form.colors)));
     formData.append("sandColors", JSON.stringify(optionsFromText(form.sandColors)));
@@ -308,7 +319,7 @@ function AdminProductManager() {
               />
             </label>
 
-            <div className="manager-form-row">
+            {!(form.category === "Insumos" && hasVariants) && <div className="manager-form-row">
               <label>
                 Precio (CLP)
                 <input
@@ -334,7 +345,7 @@ function AdminProductManager() {
                   required
                 />
               </label>
-            </div>
+            </div>}
 
               <label>
                 Categoría
@@ -363,7 +374,10 @@ function AdminProductManager() {
               </label>
 
             {form.category === "Talleres" && <WorkshopDatesFields dates={form.workshopDates} times={form.workshopTimes} onChange={handleChange} disabled={saving} />}
-        <ProductOptionsFields colors={form.colors} aromas={form.aromas} sandColors={form.sandColors} onChange={handleChange} disabled={saving} />
+            {form.category === "Insumos" && <ProductVariantsFields enabled={hasVariants} variants={form.variants}
+              onToggle={enabled => { setHasVariants(enabled); if (enabled && !form.variants.length) setForm(previous => ({ ...previous, variants: [{ name: "", price: "", stock: "" }] })); }}
+              onChange={variants => setForm(previous => ({ ...previous, variants }))} disabled={saving} />}
+            <ProductOptionsFields colors={form.colors} aromas={form.aromas} sandColors={form.sandColors} onChange={handleChange} disabled={saving} />
             <ProductImagesInput photos={photos} onChange={setPhotos} disabled={saving} />
 
             <div className="manager-actions">
@@ -431,10 +445,13 @@ function AdminProductManager() {
                 <p>{product.category}</p>
 
                 <strong>
-                  {formatPrice(product.price)}
+                  {product.variants?.length ? "Desde " : ""}{formatPrice(product.price)}
                 </strong>
 
                 <p>Stock: {product.stock}</p>
+                {product.variants?.map(variant => (
+                  <p key={variant.name}>{variant.name} · {formatPrice(variant.price)} · Stock: {variant.stock}</p>
+                ))}
 
                 <div className="manager-card-buttons">
                   <button

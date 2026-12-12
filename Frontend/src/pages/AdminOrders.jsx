@@ -491,7 +491,7 @@ function AdminOrders() {
 
                 {selectedOrder.items.map((item) => (
                   <div
-                    key={item.id || JSON.stringify([item.product_id,item.selected_color,item.selected_aroma,item.selected_workshop_date,item.selected_workshop_time,item.selected_sand_color])}
+                    key={item.id || JSON.stringify([item.product_id,item.selected_color,item.selected_aroma,item.selected_workshop_date,item.selected_workshop_time,item.selected_sand_color,item.selected_variant])}
                     className="orders-admin-product"
                   >
                     <div>

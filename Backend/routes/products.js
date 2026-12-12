@@ -2,22 +2,25 @@ import { rateLimit } from 'express-rate-limit';
 import { catalogPrices, priceCart, couponCode, categories } from '../services/promotions.js';
 import multer from 'multer';
 import { fileTypeFromBuffer } from 'file-type';
-import { optionList, publicProduct, MAX_PHOTOS, normalizeCartLines, galleryOrder } from '../services/productOptions.js';
+import { optionList, variantList, publicProduct, MAX_PHOTOS, normalizeCartLines, galleryOrder } from '../services/productOptions.js';
+import { variantReservations } from '../services/inventory.js';
 import { qualifiesForFreeShipping } from '../services/shipping.js';
 import { shippingPolicy } from '../config/fulfillment.js';
 import { workshopDateList, chileToday } from '../services/workshops.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const validId = id => /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
-const fields = 'id,name,description,price,category,stock,reserved_stock,image_url,image_gallery,colors,aromas,workshop_dates,workshop_times,sand_colors,active,created_at';
+const fields = 'id,name,description,price,category,stock,reserved_stock,variants,image_url,image_gallery,colors,aromas,workshop_dates,workshop_times,sand_colors,active,created_at';
 
-function productForm(body) {
+function productForm(body, variants) {
   const name = String(body.name ?? '').trim(), description = String(body.description ?? '').trim();
-  const price = Number(body.price), stock = Number(body.stock), category = String(body.category ?? '');
+  const category = String(body.category ?? '');
+  const price = variants.length ? Math.min(...variants.map(option => option.price)) : Number(body.price);
+  const stock = variants.length ? variants.reduce((total, option) => total + option.stock, 0) : Number(body.stock);
   if (!name || name.length > 150) throw fail('El nombre debe tener entre 1 y 150 caracteres.');
   if (description.length > 2000) throw fail('La descripción admite hasta 2000 caracteres.');
-  if (!String(body.price ?? '').trim() || !Number.isInteger(price) || price < 1 || price > 2147483647) throw fail('Precio no válido.');
-  if (!String(body.stock ?? '').trim() || !Number.isInteger(stock) || stock < 0 || stock > 2147483647) throw fail('Stock no válido.');
+  if ((!variants.length && !String(body.price ?? '').trim()) || !Number.isInteger(price) || price < 1 || price > 2147483647) throw fail('Precio no válido.');
+  if ((!variants.length && !String(body.stock ?? '').trim()) || !Number.isInteger(stock) || stock < 0 || stock > 2147483647) throw fail('Stock no válido.');
   if (!categories.includes(category)) throw fail('Categoría no válida.');
   return { name, description, price, stock, category };
 }
@@ -37,7 +40,7 @@ function retainedPhotos(body, existing, legacyReplacement) {
 }
 
 export function registerProductRoutes(app, pool, requireAdmin, uploadLimiter, imageClient) {
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: MAX_PHOTOS, fields: 12, parts: 20 } })
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: MAX_PHOTOS, fields: 14, parts: 20 } })
     .fields([{ name: 'image', maxCount: 1 }, { name: 'images', maxCount: MAX_PHOTOS }]);
   const photos = (req, res, next) => upload(req, res, error => {
     if (!error) return next();
@@ -59,18 +62,22 @@ export function registerProductRoutes(app, pool, requireAdmin, uploadLimiter, im
   }));
   app.get('/api/admin/products', requireAdmin, handle(async (req, res) => {
     const result = await pool.query('SELECT ' + fields + ' FROM products ORDER BY id DESC');
-    res.json(result.rows.map(product => publicProduct(product, true)));
+    const reservations = await variantReservations(pool, result.rows.map(product => product.id));
+    res.json(result.rows.map(product => publicProduct({
+      ...product, variant_reservations: reservations.get(product.id)
+    }, true)));
   }));
 
   async function save(req, res) {
     const editing = req.method === 'PUT';
     if (editing && !validId(req.params.id)) throw fail('ID de producto no válido.');
-    const form = productForm(req.body);
-    let existing = null;
-    if (editing) {
-      existing = (await pool.query('SELECT * FROM products WHERE id=$1', [req.params.id])).rows[0];
-      if (!existing) throw fail('Producto no encontrado.', 404);
-    }
+    const existing = editing
+      ? (await pool.query('SELECT * FROM products WHERE id=$1', [req.params.id])).rows[0]
+      : null;
+    if (editing && !existing) throw fail('Producto no encontrado.', 404);
+    const variants = variantList(req.body.variants ?? existing?.variants);
+    const form = productForm(req.body, variants);
+    if (variants.length && form.category !== 'Insumos') throw fail('Las presentaciones solo están disponibles para insumos.');
     const colors = optionList(req.body.colors ?? existing?.colors, 'colores');
     const aromas = optionList(req.body.aromas ?? existing?.aromas, 'aromas');
     const sandColors = editing && req.body.sandColors == null ? null : optionList(req.body.sandColors, 'colores de vela arena');
@@ -104,14 +111,31 @@ export function registerProductRoutes(app, pool, requireAdmin, uploadLimiter, im
       db = await pool.connect();
       await db.query('BEGIN');
       if (editing) {
-        const current = (await db.query('SELECT stock,reserved_stock,image_gallery FROM products WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
+        const current = (await db.query('SELECT stock,reserved_stock,image_gallery,variants FROM products WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
         if (!current || JSON.stringify(current.image_gallery) !== JSON.stringify(existing.image_gallery)) throw fail('El producto cambió. Actualiza la lista antes de guardar.', 409);
+        if (JSON.stringify(current.variants || []) !== JSON.stringify(existing.variants || [])) throw fail('Las presentaciones cambiaron. Actualiza la lista antes de guardar.', 409);
         if (form.stock < current.reserved_stock) throw fail('El stock no puede ser menor que las unidades reservadas.', 409);
+        const pending = await db.query(`SELECT oi.selected_variant, SUM(oi.quantity)::int AS quantity
+          FROM order_items oi JOIN orders o ON o.id=oi.order_id
+          WHERE oi.product_id=$1 AND o.inventory_reserved
+          GROUP BY oi.selected_variant`, [req.params.id]);
+        const hasPending = pending.rows.some(row => row.quantity > 0);
+        if (hasPending && (Boolean((current.variants || []).length) !== Boolean(variants.length))) {
+          throw fail('No puedes activar o quitar presentaciones mientras haya unidades reservadas.', 409);
+        }
+        for (const reservation of pending.rows) {
+          if (!reservation.selected_variant) {
+            if (variants.length) throw fail('No puedes agregar presentaciones mientras haya unidades reservadas sin presentación.', 409);
+            continue;
+          }
+          const option = variants.find(candidate => candidate.name.normalize('NFKC').toLocaleLowerCase('es') === reservation.selected_variant.normalize('NFKC').toLocaleLowerCase('es'));
+          if (!option || option.stock < reservation.quantity) throw fail('El stock de una presentación no puede ser menor que sus unidades reservadas.', 409);
+        }
       }
-      const values = [form.name, form.description, form.price, form.category, form.stock, gallery[0].url, gallery[0].public_id, colors, aromas, JSON.stringify(gallery), dates, times, sandColors];
+      const values = [form.name, form.description, form.price, form.category, form.stock, gallery[0].url, gallery[0].public_id, colors, aromas, JSON.stringify(gallery), dates, times, sandColors, JSON.stringify(variants)];
       const query = editing
-        ? 'UPDATE products SET name=$1,description=$2,price=$3,category=$4,stock=$5,image_url=$6,image_public_id=$7,colors=$8,aromas=$9,image_gallery=$10::jsonb,workshop_dates=$11,workshop_times=$12,sand_colors=COALESCE($13,sand_colors) WHERE id=$14 RETURNING ' + fields
-        : 'INSERT INTO products(name,description,price,category,stock,image_url,image_public_id,colors,aromas,image_gallery,workshop_dates,workshop_times,sand_colors) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13) RETURNING ' + fields;
+        ? 'UPDATE products SET name=$1,description=$2,price=$3,category=$4,stock=$5,image_url=$6,image_public_id=$7,colors=$8,aromas=$9,image_gallery=$10::jsonb,workshop_dates=$11,workshop_times=$12,sand_colors=COALESCE($13,sand_colors),variants=$14::jsonb WHERE id=$15 RETURNING ' + fields
+        : 'INSERT INTO products(name,description,price,category,stock,image_url,image_public_id,colors,aromas,image_gallery,workshop_dates,workshop_times,sand_colors,variants) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14::jsonb) RETURNING ' + fields;
       if (editing) values.push(req.params.id);
       const result = await db.query(query, values);
       committing = true;

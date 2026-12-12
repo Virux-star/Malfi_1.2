@@ -1,5 +1,6 @@
 import WorkshopDatesFields from '../components/WorkshopDatesFields';
 import ProductOptionsFields, { optionsFromText } from '../components/ProductOptionsFields';
+import ProductVariantsFields from '../components/ProductVariantsFields';
 import ProductImagesInput, { appendProductPhotos } from '../components/ProductImagesInput';
 import { useRef, useState } from "react";
 import "./AdminProducts.css";
@@ -16,12 +17,14 @@ const initialForm = {
   colors: "",
   aromas: "",
   sandColors: "",
-    workshopTimes: "",
-    workshopDates: []
+  workshopTimes: "",
+  workshopDates: [],
+  variants: []
 };
 
 function AdminProducts() {
   const [form, setForm] = useState(initialForm);
+  const [hasVariants, setHasVariants] = useState(false);
   const [photos, setPhotos] = useState([]);
   const [message, setMessage] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -40,6 +43,11 @@ function AdminProducts() {
   async function handleSubmit(event) {
     event.preventDefault();
 
+    if (form.category === "Insumos" && hasVariants && !form.variants.length) {
+      setMessage("Agrega al menos una presentación o desactiva esta opción.");
+      return;
+    }
+
     if (!photos.length) {
       setMessage("Debes seleccionar una fotografía");
       return;
@@ -52,6 +60,7 @@ function AdminProducts() {
     formData.append("price", form.price);
     formData.append("category", form.category);
     formData.append("stock", form.stock);
+    formData.append("variants", JSON.stringify(form.category === "Insumos" && hasVariants ? form.variants : []));
     formData.append("colors", JSON.stringify(optionsFromText(form.colors)));
     formData.append("sandColors", JSON.stringify(optionsFromText(form.sandColors)));
     formData.append("aromas", JSON.stringify(optionsFromText(form.aromas)));
@@ -83,6 +92,7 @@ function AdminProducts() {
       setMessage("¡Producto publicado correctamente!");
 
       setForm(initialForm);
+      setHasVariants(false);
       setPhotos([]);
 
       if (fileInputRef.current) {
@@ -129,19 +139,6 @@ function AdminProducts() {
         </label>
 
         <label>
-          Precio (CLP)
-          <input
-            type="number"
-            name="price"
-            value={form.price}
-            onChange={handleChange}
-            min="1"
-            step="1"
-            required
-          />
-        </label>
-
-        <label>
           Categoría
           <select
             name="category"
@@ -168,20 +165,21 @@ function AdminProducts() {
           </select>
         </label>
 
-        <label>
-          {form.category === "Talleres" ? "Cupos totales disponibles" : "Stock disponible (unidades)"}
-          <input
-            type="number"
-            name="stock"
-            value={form.stock}
-            onChange={handleChange}
-            min="0"
-            step="1"
-            required
-          />
-        </label>
+        {!(form.category === "Insumos" && hasVariants) && <>
+          <label>
+            Precio (CLP)
+            <input type="number" name="price" value={form.price} onChange={handleChange} min="1" step="1" required />
+          </label>
+          <label>
+            {form.category === "Talleres" ? "Cupos totales disponibles" : "Stock disponible (unidades)"}
+            <input type="number" name="stock" value={form.stock} onChange={handleChange} min="0" step="1" required />
+          </label>
+        </>}
 
         {form.category === "Talleres" && <WorkshopDatesFields dates={form.workshopDates} times={form.workshopTimes} onChange={handleChange} disabled={uploading} />}
+        {form.category === "Insumos" && <ProductVariantsFields enabled={hasVariants} variants={form.variants}
+          onToggle={enabled => { setHasVariants(enabled); if (enabled && !form.variants.length) setForm(previous => ({ ...previous, variants: [{ name: "", price: "", stock: "" }] })); }}
+          onChange={variants => setForm(previous => ({ ...previous, variants }))} disabled={uploading} />}
         <ProductOptionsFields colors={form.colors} aromas={form.aromas} sandColors={form.sandColors} onChange={handleChange} disabled={uploading} />
         <ProductImagesInput photos={photos} onChange={setPhotos} disabled={uploading} />
 

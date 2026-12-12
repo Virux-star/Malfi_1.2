@@ -72,7 +72,7 @@ async function run() {
       if (orderResult.rowCount !== 1) throw new Error("Pedido no elegible");
 
       const itemsResult = await pool.query(`
-        SELECT product_name, quantity, line_total_clp
+        SELECT product_name, selected_variant, quantity, line_total_clp
         FROM order_items WHERE order_id = $1 ORDER BY id
       `, [id]);
 

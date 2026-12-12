@@ -1,6 +1,7 @@
 import { randomUUID, createHmac } from 'node:crypto';
 import { digest, fail } from './payments.js';
 import { providerAvailable } from '../config/paymentProviders.js';
+import { fulfillReservedOrder } from './inventory.js';
 
 export const mpReturnState=(id,config)=>createHmac('sha256',config.secret).update(`malfi-mp-return:${id}`).digest('hex');
 export const mpId=id=>typeof id==='string' && /^[1-9]\d{0,19}$/.test(id);
@@ -48,7 +49,7 @@ export async function startMercadoPago(pool,client,config,id) {
     }
     a={id:randomUUID(),order_id:String(id),mode:config.mpMode,collector_id:config.mpCollectorId,amount_clp:Number(order.total_clp)};
     a.external_reference=`malfi_${id}_${a.id}`;
-    items=(await db.query('SELECT product_id,product_name,unit_price_clp,quantity FROM order_items WHERE order_id=$1 ORDER BY id',[id])).rows;
+    items=(await db.query('SELECT product_id,product_name,selected_variant,unit_price_clp,quantity FROM order_items WHERE order_id=$1 ORDER BY id',[id])).rows;
     if(!items.length)throw fail('El pedido no tiene productos.');
     await db.query(`INSERT INTO mercadopago_checkouts(id,order_id,mode,amount_clp,external_reference,collector_id,return_state_hash,preference_expires_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[a.id,id,a.mode,a.amount_clp,a.external_reference,a.collector_id,digest(mpReturnState(a.id,config)),order.expires_at]);
@@ -56,7 +57,7 @@ export async function startMercadoPago(pool,client,config,id) {
   } catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   try {
     const back=`${config.mpPublicOrigin}/api/payments/mercadopago/return?state=${mpReturnState(a.id,config)}`;
-    const preferenceItems=items.map(i=>({id:String(i.product_id),title:i.product_name,quantity:i.quantity,unit_price:i.unit_price_clp,currency_id:'CLP'}));
+    const preferenceItems=items.map(i=>({id:String(i.product_id),title:i.product_name+(i.selected_variant?' · '+i.selected_variant:''),quantity:i.quantity,unit_price:i.unit_price_clp,currency_id:'CLP'}));
     if(order.shipping_clp>0)preferenceItems.push({id:'shipping',title:`Despacho · ${order.carrier}`,quantity:1,unit_price:order.shipping_clp,currency_id:'CLP'});
     const preference=await client.createPreference({items:preferenceItems,external_reference:a.external_reference,
       metadata:{malfi_order_id:String(id),malfi_attempt_id:a.id,malfi_mode:a.mode},
@@ -143,11 +144,8 @@ export async function applyMpPayment(pool,verified) {
         await db.query("UPDATE orders SET status=CASE WHEN status IN ('pending_payment','preparing') THEN 'payment_review' ELSE status END WHERE id=$1",[order.id]);
         outcome='review';
       } else {
-        const items=(await db.query('SELECT product_id,SUM(quantity)::int AS quantity FROM order_items WHERE order_id=$1 GROUP BY product_id ORDER BY product_id',[order.id])).rows;
-        const products=(await db.query('SELECT id,stock,reserved_stock FROM products WHERE id=ANY($1::int[]) ORDER BY id FOR UPDATE',[items.map(i=>i.product_id)])).rows;
-        const byId=new Map(products.map(i=>[i.id,i]));
-        const fulfill=order.status==='pending_payment'&&order.payment_status==='pending'&&order.inventory_reserved&&!order.stock_deducted_at&&items.length>0&&items.every(i=>{const stock=byId.get(i.product_id);return stock&&stock.stock>=i.quantity&&stock.reserved_stock>=i.quantity;});
-        if(fulfill)for(const i of items)await db.query('UPDATE products SET stock=stock-$1,reserved_stock=reserved_stock-$1 WHERE id=$2',[i.quantity,i.product_id]);
+        const fulfill=order.status==='pending_payment'&&order.payment_status==='pending'&&order.inventory_reserved&&!order.stock_deducted_at
+          ? await fulfillReservedOrder(db,order.id) : false;
         await db.query(`UPDATE orders SET payment_status='paid',status=$2,paid_at=COALESCE(paid_at,now()),
           inventory_reserved=CASE WHEN $3 THEN FALSE ELSE inventory_reserved END,stock_deducted_at=CASE WHEN $3 THEN now() ELSE stock_deducted_at END WHERE id=$1`,[order.id,fulfill?'pending_payment':'payment_review',fulfill]);
         await db.query("UPDATE mercadopago_checkouts SET state=$2,settled_payment_id=$3,last_error=$4,updated_at=now() WHERE id=$1",[a.id,fulfill?'paid':'review',String(p.id),fulfill?null:'Pago recibido: revisar inventario antes de preparar.']);

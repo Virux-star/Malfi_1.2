@@ -44,7 +44,10 @@ function ProductCard({ product }) {
           </h3>
 
           <p className="product-price">
-            <SalePrice price={product.price} originalPrice={product.originalPrice} percent={product.offerPercent}/>
+            {product.variants?.length > 0 && "Desde "}
+            <SalePrice price={product.priceFrom?.price ?? product.price}
+              originalPrice={product.priceFrom?.originalPrice ?? product.originalPrice}
+              percent={product.priceFrom?.offerPercent ?? product.offerPercent}/>
           </p>
 
         </div>

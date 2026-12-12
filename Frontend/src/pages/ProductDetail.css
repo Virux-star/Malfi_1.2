@@ -236,8 +236,17 @@
 .detail-options label{display:grid;gap:.5rem}
 .detail-options select{min-width:0;width:100%;padding:.85rem;border:1px solid #bfae9d;background:#fff;color:#49382e;font:inherit}
 .detail-options p{grid-column:1/-1;margin:0;color:#67574d;font-size:.9rem}
+.detail-variant-options{grid-column:1/-1;display:grid;gap:.65rem}
+.detail-variant-options>span{font-size:14px;color:#49382e}
+.detail-variant-buttons{display:flex;flex-wrap:wrap;gap:.65rem}
+.detail-variant-button{display:grid;gap:.25rem;min-width:90px;padding:.7rem .9rem;border:1px solid #bfae9d;background:#fff;color:#49382e;font:inherit;cursor:pointer}
+.detail-variant-button[aria-pressed="true"]{border:2px solid #49382e}
+.detail-variant-button:disabled{opacity:.65;cursor:not-allowed;background:#f1eae2}
+.detail-variant-price{font-size:.85rem}
+.detail-variant-button small{color:#a04f42;font-size:.75rem}
+.detail-variant-label.exhausted{text-decoration:line-through}
 .add-cart-button:disabled{opacity:.55;cursor:not-allowed}
-.product-gallery-thumbs button:focus-visible,.detail-options select:focus-visible{outline:2px solid #92745f;outline-offset:3px}
+.product-gallery-thumbs button:focus-visible,.detail-options select:focus-visible,.detail-variant-button:focus-visible{outline:2px solid #92745f;outline-offset:3px}
 
 .quantity-selector input{width:65px;min-width:0;height:45px;border:0;background:transparent;text-align:center;color:#49382e;font:inherit;padding:0 .25rem}
 .quantity-selector input:focus-visible{outline:2px solid #92745f;outline-offset:-2px}

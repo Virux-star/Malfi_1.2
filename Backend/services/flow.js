@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { providerAvailable } from '../config/paymentProviders.js';
 import { digest, fail, validId } from './payments.js';
+import { fulfillReservedOrder } from './inventory.js';
 
 export const flowReturnState = (id, config) => createHmac('sha256', config.secret).update(`malfi-flow-return:${id}`).digest('hex');
 export const flowCredentialId = config => digest(config.flowApiKey || '');
@@ -111,13 +112,8 @@ export async function reconcileFlowCheckout(pool, client, config, a, token) {
     }
     let outcome = 'pending';
     if (p.status === 2) {
-      const items = (await db.query('SELECT product_id,SUM(quantity)::int AS quantity FROM order_items WHERE order_id=$1 GROUP BY product_id ORDER BY product_id', [order.id])).rows;
-      const products = (await db.query('SELECT id,stock,reserved_stock FROM products WHERE id=ANY($1::int[]) ORDER BY id FOR UPDATE', [items.map(i=>i.product_id)])).rows;
-      const byId = new Map(products.map(p=>[p.id,p]));
-      const fulfill = order.status === 'pending_payment' && order.payment_status === 'pending' && order.inventory_reserved && !order.stock_deducted_at && items.length > 0 && items.every(i=>{
-        const product = byId.get(i.product_id); return product && product.stock >= i.quantity && product.reserved_stock >= i.quantity;
-      });
-      if (fulfill) for (const i of items) await db.query('UPDATE products SET stock=stock-$1,reserved_stock=reserved_stock-$1 WHERE id=$2', [i.quantity,i.product_id]);
+      const fulfill = order.status === 'pending_payment' && order.payment_status === 'pending' && order.inventory_reserved && !order.stock_deducted_at
+        ? await fulfillReservedOrder(db, order.id) : false;
       await db.query(`UPDATE orders SET payment_status='paid',status=$2,paid_at=COALESCE(paid_at,now()),
         inventory_reserved=CASE WHEN $3 THEN FALSE ELSE inventory_reserved END,stock_deducted_at=CASE WHEN $3 THEN now() ELSE stock_deducted_at END WHERE id=$1`,
         [order.id,fulfill?'pending_payment':'payment_review',fulfill]);

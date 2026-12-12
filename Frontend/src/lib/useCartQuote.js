@@ -5,8 +5,9 @@ const storageKey = 'malfi_coupon';
 export function clearSavedCoupon() {
   try { sessionStorage.removeItem(storageKey); } catch { /* Storage may be unavailable. */ }
 }
-export const orderLines = items => items.map(({ id, quantity, color, aroma, sandColor, workshopDate, workshopTime }) =>
-  ({ id, quantity, color: color || '', aroma: aroma || '', workshopDate: workshopDate || '', ...(sandColor ? { sandColor } : {}), ...(workshopTime ? { workshopTime } : {}) }));
+export const orderLines = items => items.map(({ id, quantity, color, aroma, sandColor, variantName, workshopDate, workshopTime }) =>
+  ({ id, quantity, color: color || '', aroma: aroma || '', workshopDate: workshopDate || '', ...(sandColor ? { sandColor } : {}),
+    ...(variantName ? { variantName } : {}), ...(workshopTime ? { workshopTime } : {}) }));
 
 export function useCartQuote(items) {
   const [code, setCode] = useState(() => {

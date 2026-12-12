@@ -1,7 +1,7 @@
 import SalePrice from '../components/SalePrice';
 import { formatWorkshopDate, unitQuantity } from '../lib/workshops';
 import QuantityInput from '../components/QuantityInput';
-import { productQuantity, cartKey } from '../lib/cart';
+import { productQuantity, variantQuantity, cartKey } from '../lib/cart';
 import { useEffect, useState } from "react";
 import "./ProductDetail.css";
 import { useCart } from "../context/CartContext";
@@ -17,6 +17,7 @@ function ProductDetail({ productId }) {
   const [color, setColor] = useState("");
   const [sandColor, setSandColor] = useState("");
   const [aroma, setAroma] = useState("");
+  const [variantName, setVariantName] = useState("");
   const [workshopDate, setWorkshopDate] = useState("");
   const [workshopTime, setWorkshopTime] = useState("");
   const [photoIndex, setPhotoIndex] = useState(0);
@@ -30,13 +31,15 @@ function handleAddToCart() {
   if (!selectionReady) {
     setCartMessage("Selecciona las opciones de tu producto."); return;
   }
-  const key = cartKey({ id: product.id, color, aroma, sandColor, workshopDate, workshopTime });
+  const key = cartKey({ id: product.id, color, aroma, sandColor, variantName, workshopDate, workshopTime });
   if (items.length >= 30 && !items.some(item => item.key === key)) {
     setCartMessage("El carrito admite hasta 30 selecciones distintas."); return;
   }
   const existingQuantity = productQuantity(items, product.id);
-
-  const availableToAdd = Math.min(product.stock, 100) - existingQuantity;
+  const availableToAdd = Math.min(
+    selectedVariant?.stock ?? product.stock,
+    100 - existingQuantity + variantQuantity(items, product.id, variantName)
+  ) - variantQuantity(items, product.id, variantName);
 
   if (availableToAdd <= 0) {
     setCartMessage(
@@ -47,7 +50,7 @@ function handleAddToCart() {
 
   const amount = unitQuantity(quantity, availableToAdd);
 
-  addToCart(product, amount, { color, aroma, sandColor, workshopDate, workshopTime });
+  addToCart(product, amount, { color, aroma, sandColor, variantName, workshopDate, workshopTime });
   setQuantity(1);
 
   setCartMessage(
@@ -62,7 +65,7 @@ function handleAddToCart() {
       setLoading(true);
       setError("");
       setProduct(null);
-      setColor(""); setSandColor(""); setAroma(""); setWorkshopDate(""); setWorkshopTime(""); setPhotoIndex(0); setQuantity(1); setCartMessage("");
+      setColor(""); setSandColor(""); setAroma(""); setVariantName(""); setWorkshopDate(""); setWorkshopTime(""); setPhotoIndex(0); setQuantity(1); setCartMessage("");
 
       try {
         const response = await fetch(
@@ -98,9 +101,16 @@ function handleAddToCart() {
   }, [productId]);
 
   const photos = product?.images?.length ? product.images : product?.image_url ? [product.image_url] : [];
-  const availableToAdd = product ? Math.max(0, Math.min(product.stock, 100) - productQuantity(items, product.id)) : 0;
+  const selectedVariant = product?.variants?.find(option => option.name === variantName);
+  const hasVariants = Boolean(product?.variants?.length);
+  const variantInCart = product ? variantQuantity(items, product.id, variantName) : 0;
+  const availableToAdd = product ? Math.max(0, Math.min(
+    selectedVariant?.stock ?? (hasVariants ? 0 : product.stock),
+    100 - productQuantity(items, product.id) + variantInCart
+  ) - variantInCart) : 0;
   const isWorkshop = product?.category === "Talleres";
-  const selectionReady = (!isWorkshop || !!product?.workshop_dates?.includes(workshopDate)) &&
+  const selectionReady = (!hasVariants || Boolean(selectedVariant?.stock > 0)) &&
+    (!isWorkshop || !!product?.workshop_dates?.includes(workshopDate)) &&
     (!product?.workshop_times?.length || product.workshop_times.includes(workshopTime)) && (!product?.colors?.length || !!color) && (!product?.aromas?.length || !!aroma) &&
     (!product?.sand_colors?.length || product.sand_colors.includes(sandColor));
 
@@ -143,7 +153,10 @@ function handleAddToCart() {
               <h1>{product.name}</h1>
 
               <p className="detail-price">
-                <SalePrice price={product.price} originalPrice={product.originalPrice} percent={product.offerPercent}/>
+                {hasVariants && !selectedVariant && "Desde "}
+                <SalePrice price={selectedVariant?.price ?? product.priceFrom?.price ?? product.price}
+                  originalPrice={selectedVariant?.originalPrice ?? product.priceFrom?.originalPrice ?? product.originalPrice}
+                  percent={selectedVariant?.offerPercent ?? product.priceFrom?.offerPercent ?? product.offerPercent}/>
               </p>
 
               <div className="detail-divider" />
@@ -158,13 +171,15 @@ function handleAddToCart() {
               <div className="detail-divider" />
 
               <p className={
-                product.stock > 0
+                (selectedVariant?.stock ?? product.stock) > 0
                   ? "detail-stock available"
                   : "detail-stock unavailable"
               }>
-                {product.stock > 0
-                  ? `Disponible · ${product.stock} ${isWorkshop ? "cupos totales" : "unidades"}`
-                  : "Producto agotado"}
+                {(selectedVariant?.stock ?? product.stock) > 0
+                  ? hasVariants && !selectedVariant
+                    ? "Elige una presentación para ver su disponibilidad."
+                    : `Disponible · ${selectedVariant?.stock ?? product.stock} ${isWorkshop ? "cupos totales" : "unidades"}`
+                  : hasVariants && !selectedVariant ? "Todas las presentaciones están agotadas." : "Producto agotado"}
               </p>
 
               <p className="detail-shipping">
@@ -172,6 +187,23 @@ function handleAddToCart() {
               </p>
 
               <div className="detail-options">
+                {hasVariants && <div className="detail-variant-options" role="group" aria-label="Presentaciones disponibles">
+                  <span>Presentación</span>
+                  <div className="detail-variant-buttons">
+                    {product.variants.map(option => <button key={option.name} type="button"
+                      className="detail-variant-button" aria-pressed={variantName === option.name}
+                      disabled={option.stock <= 0}
+                      onClick={() => { setVariantName(option.name); setCartMessage(""); setQuantity(1); }}>
+                      <span className={option.stock <= 0 ? "detail-variant-label exhausted" : "detail-variant-label"}>
+                        {option.name}
+                      </span>
+                      <span className="detail-variant-price">
+                        <SalePrice price={option.price} originalPrice={option.originalPrice} percent={option.offerPercent}/>
+                      </span>
+                      {option.stock <= 0 && <small>Agotado</small>}
+                    </button>)}
+                  </div>
+                </div>}
                 {isWorkshop && <label>Fecha del taller
                   <select value={workshopDate} onChange={event => { setWorkshopDate(event.target.value); setCartMessage(''); }} disabled={!product.workshop_dates?.length}>
                     <option value="">Selecciona una fecha</option>

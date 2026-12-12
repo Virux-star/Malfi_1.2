@@ -66,6 +66,23 @@ test('la cantidad de insumos es entera, positiva y limitada por el stock compart
   assert.deepEqual(addCartItem([], supply, 1, { workshopDate: '2099-01-01' }), []);
 });
 
+test('cada presentación de insumo mantiene precio, stock y línea de carrito independientes', () => {
+  const supply = {id:4,name:'Cera',category:'Insumos',price:1000,stock:3,variants:[
+    {name:'1 kg',price:1000,stock:2},{name:'5 kg',price:4000,stock:1}
+  ]};
+  assert.deepEqual(addCartItem([],supply,1),[]);
+  let rows = addCartItem([],supply,2,{variantName:'1 kg'});
+  assert.equal(rows[0].price,1000);
+  assert.equal(addCartItem(rows,supply,1,{variantName:'1 kg'}),rows);
+  rows = addCartItem(rows,supply,1,{variantName:'5 kg'});
+  assert.equal(rows.length,2);
+  assert.deepEqual(rows.map(item=>[item.variantName,item.price,item.stock,item.quantity]),[['1 kg',1000,2,2],['5 kg',4000,1,1]]);
+  rows = setCartQuantity(rows,rows[0].key,20);
+  assert.equal(rows[0].quantity,2);
+  assert.deepEqual(restoreCart(JSON.parse(JSON.stringify(rows))),rows);
+  assert.deepEqual(subtractPurchased(rows,[{product_id:4,selected_variant:'1 kg',quantity:1}]).map(item=>[item.variantName,item.quantity]),[['1 kg',1],['5 kg',1]]);
+});
+
 test('AM y PM tienen líneas separadas para una fecha y conservan el límite compartido', () => {
   const date = '2099-08-01';
   const workshop = {id: 2, name: 'Taller', category:'Talleres', price:25000, stock:4,

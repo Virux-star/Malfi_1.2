@@ -20,23 +20,28 @@ y horarios de esa publicación.
 
 ## Publicar un insumo
 
-Selecciona **Insumos**, ingresa el precio de una unidad y el stock en unidades.
-Explica en la descripción qué incluye una unidad, por ejemplo una mecha o un
-paquete. El comprador puede escribir la cantidad o usar + y −, tanto en el
-producto como en el carrito. El total es precio por unidad × cantidad y el
-servidor comprueba el stock compartido antes de reservar.
+Selecciona **Insumos**. Si la publicación no necesita presentaciones, deja
+desactivada la opción correspondiente e ingresa el precio y stock generales.
+El comprador puede escribir la cantidad o usar + y −, tanto en el producto
+como en el carrito.
 
-No se agregan presentaciones por peso o volumen con precios distintos.
+Para vender por peso o medida, activa **Este insumo tiene distintas
+presentaciones** y agrega cada formato con su precio y stock, por ejemplo
+`1 kg`, `5 kg` o `3 metros`. En ese caso el precio y stock generales se calculan
+desde las presentaciones. La tienda muestra **Desde** con el menor precio
+disponible y actualiza el precio al elegir un formato. Si una presentación se
+agota, aparece tachada y no se puede seleccionar. Cada opción mantiene su stock
+independiente, que se valida al reservar y confirmar la compra.
 
 ## Despliegue
 
-El arranque normal `node scripts/start.mjs` aplica automáticamente las migraciones de fechas
-(`011_workshop_dates.sql`) y horarios (`013_workshop_times.sql`) antes de iniciar el servidor. No cambies migraciones ya
-aplicadas. No se necesitan variables de entorno nuevas.
+El arranque normal `node scripts/start.mjs` aplica automáticamente las
+migraciones, incluida `015_product_variants.sql`, antes de iniciar el servidor.
+No cambies migraciones ya aplicadas. No se necesitan variables de entorno nuevas.
 
 ## Verificación
 
 `npm run build` compila la tienda. `npm test` incluye fechas válidas y vencidas,
-cantidades, stock, selección por fecha, pedidos y correos con proveedores
-simulados. Las pruebas de integración requieren `TEST_DATABASE_URL` apuntando
+cantidades, stock por presentación, selección por fecha, pedidos y correos con
+proveedores simulados. Las pruebas de integración requieren `TEST_DATABASE_URL` apuntando
 a una base PostgreSQL local exclusiva de pruebas; nunca uses producción.

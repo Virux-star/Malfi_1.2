@@ -1,5 +1,7 @@
 // MALFI - Etapa 18.8. SOLO ambiente de integracion.
 // Firma nueva: finalizeWebpayTest(pool, tx, orderId, attemptId)
+import { fulfillReservedOrder } from '../services/inventory.js';
+
 function approved(bank, attempt) {
   return bank?.status === "AUTHORIZED" && Number(bank.response_code) === 0 &&
     String(bank.buy_order) === attempt.buy_order &&
@@ -67,39 +69,9 @@ export async function finalizeWebpayTest(pool, tx, orderId, attemptId) {
       throw new Error("Estado incompatible con una nueva confirmacion.");
     }
 
-    const itemsRes = await client.query(
-      `SELECT product_id, SUM(quantity)::integer AS quantity
-       FROM order_items WHERE order_id=$1 GROUP BY product_id ORDER BY product_id`,
-      [orderId]
-    );
-    if (!itemsRes.rowCount) throw new Error("Pedido sin productos.");
-    const items = itemsRes.rows;
-    const productsRes = await client.query(
-      `SELECT id,stock,reserved_stock FROM products
-       WHERE id=ANY($1::integer[]) ORDER BY id FOR UPDATE`,
-      [items.map(x => x.product_id)]
-    );
-    const byId = new Map(productsRes.rows.map(p => [p.id, p]));
     const canFulfill = order.status === "pending_payment" &&
       order.inventory_reserved === true && order.stock_deducted_at === null &&
-      items.every(item => {
-        const p = byId.get(item.product_id);
-        return p && Number.isSafeInteger(Number(item.quantity)) &&
-          Number(p.stock) >= Number(item.quantity) &&
-          Number(p.reserved_stock) >= Number(item.quantity);
-      });
-
-    if (canFulfill) {
-      for (const item of items) {
-        const change = await client.query(
-          `UPDATE products
-           SET stock=stock-$1,reserved_stock=reserved_stock-$1
-           WHERE id=$2 AND stock >= $1 AND reserved_stock >= $1 RETURNING id`,
-          [item.quantity, item.product_id]
-        );
-        if (change.rowCount !== 1) throw new Error("No se pudo convertir la reserva en venta.");
-      }
-    }
+      await fulfillReservedOrder(client, orderId);
 
     const orderSaved = await client.query(
       `UPDATE orders SET payment_status='paid',

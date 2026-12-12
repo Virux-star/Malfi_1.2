@@ -4,7 +4,7 @@ import QuantityInput from '../components/QuantityInput';
 import { useState } from 'react';
 import { useCartQuote } from '../lib/useCartQuote';
 import SalePrice from '../components/SalePrice';
-import { cartKey, productQuantity } from '../lib/cart';
+import { cartKey, productQuantity, variantQuantity } from '../lib/cart';
 
 import { useCart } from "../context/CartContext";
 import { useStore } from "../context/StoreContext";
@@ -104,8 +104,9 @@ function CartPage() {
                         −
                       </button>
 
-                      <QuantityInput max={Math.max(1, item.stock - productQuantity(items, item.id) + item.quantity)}
-                        aria-label={`Cantidad de ${item.name}${item.workshopDate ? ' para el ' + formatWorkshopDate(item.workshopDate) : ''}${item.workshopTime ? ' · ' + item.workshopTime : ''}`}
+                      <QuantityInput max={Math.max(1, Math.min(item.stock - variantQuantity(items, item.id, item.variantName) + item.quantity,
+                        100 - productQuantity(items, item.id) + item.quantity))}
+                        aria-label={`Cantidad de ${item.name}${item.variantName ? ' · ' + item.variantName : ''}${item.workshopDate ? ' para el ' + formatWorkshopDate(item.workshopDate) : ''}${item.workshopTime ? ' · ' + item.workshopTime : ''}`}
                         value={item.quantity} onChange={amount => updateQuantity(item.key, amount)} />
 
                       <button
@@ -116,7 +117,7 @@ function CartPage() {
                             item.quantity + 1
                           )
                         }
-                        disabled={productQuantity(items, item.id) >= item.stock}
+                        disabled={variantQuantity(items, item.id, item.variantName) >= item.stock || productQuantity(items, item.id) >= 100}
                         aria-label={`Agregar una unidad de ${item.name}`}
                       >
                         +
